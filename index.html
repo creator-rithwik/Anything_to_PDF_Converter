@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Anything → PDF — free, private</title>
+
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<!-- Conversion libraries -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth.js/1.6.0/mammoth.browser.min.js"></script>
+
+<style>
+  :root{
+    --paper:        #FDEEDC;
+    --paper-card:   #FBE0BE;
+    --ink:          #1C1B19;
+    --ink-soft:     #5B5650;
+    --stamp-blue:   #2C4A6E;
+    --stamp-red:    #B23A2E;
+    --rule:         rgba(28,27,25,0.16);
+    --rule-soft:    rgba(28,27,25,0.08);
+    --ok-bg:        #E7EFE3;
+    --ok-ink:       #3B5C34;
+    --err-bg:       #F4E4E0;
+    --err-ink:      #8A3023;
+  }
+
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:'Inter',sans-serif;
+    -webkit-font-smoothing:antialiased;
+    min-height:100vh;
+  }
+  body::before{
+    content:"";
+    position:fixed; inset:0;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(28,27,25,0.035) 1px, transparent 0);
+    background-size:22px 22px;
+    pointer-events:none;
+    z-index:0;
+  }
+
+  /* ---------- Drifting background icons ---------- */
+  #bgIcons{
+    position:fixed; inset:0;
+    overflow:hidden;
+    pointer-events:none;
+    z-index:0;
+  }
+  #bgIcons svg{
+    position:absolute;
+    opacity:0;
+    color:var(--ink);
+    animation: drift-up linear infinite;
+  }
+  @keyframes drift-up{
+    0%{   opacity:0;   transform:translateY(0) rotate(0deg); }
+    8%{   opacity:.05; }
+    92%{  opacity:.05; }
+    100%{ opacity:0;   transform:translateY(-115vh) rotate(14deg); }
+  }
+  @media (prefers-reduced-motion: reduce){
+    #bgIcons{ display:none; }
+  }
+
+  .wrap{ position:relative; z-index:1; max-width:760px; margin:0 auto; padding:48px 24px 80px; }
+
+  /* ---------- Header ---------- */
+  .eyebrow{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:12px; letter-spacing:.12em; text-transform:uppercase;
+    color:var(--stamp-blue);
+    display:flex; align-items:center; gap:10px;
+    margin-bottom:18px;
+  }
+  .eyebrow::before{
+    content:""; width:7px; height:7px; border-radius:50%;
+    background:var(--stamp-blue); display:inline-block;
+  }
+  h1{
+    font-family:'Fraunces',serif;
+    font-weight:600;
+    font-size:clamp(34px,6vw,52px);
+    line-height:1.05;
+    margin:0 0 14px;
+    letter-spacing:-0.01em;
+  }
+  h1 em{ font-style:italic; color:var(--stamp-blue); font-weight:600; }
+  .sub{
+    color:var(--ink-soft);
+    font-size:16px;
+    line-height:1.6;
+    max-width:520px;
+    margin:0 0 36px;
+  }
+
+  /* ---------- Drop zone ---------- */
+  .dropzone{
+    border:2px dashed var(--rule);
+    border-radius:4px;
+    background:var(--paper-card);
+    padding:48px 24px;
+    text-align:center;
+    cursor:pointer;
+    transition:border-color .15s ease, background .15s ease;
+    position:relative;
+  }
+  .dropzone:hover, .dropzone:focus-visible{
+    border-color:var(--stamp-blue);
+    outline:none;
+  }
+  .dropzone.drag{
+    border-color:var(--stamp-blue);
+    background:#ECEFE9;
+  }
+  .dz-icon{ font-size:30px; margin-bottom:10px; opacity:.7; }
+  .dz-title{ font-weight:600; font-size:16px; margin-bottom:4px; }
+  .dz-title span{ color:var(--stamp-blue); text-decoration:underline; text-underline-offset:3px; }
+  .dz-hint{ font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--ink-soft); }
+  #fileInput{ display:none; }
+
+  .chips{
+    display:flex; flex-wrap:wrap; gap:8px;
+    margin:18px 0 0;
+    justify-content:center;
+  }
+  .chip{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11px; letter-spacing:.04em;
+    padding:5px 10px;
+    border:1px solid var(--rule);
+    border-radius:100px;
+    color:var(--ink-soft);
+    background:var(--paper);
+  }
+
+  .privacy-note{
+    font-size:13px;
+    color:var(--ink-soft);
+    text-align:center;
+    margin:16px 0 0;
+  }
+  .privacy-note b{ color:var(--ink); }
+
+  /* ---------- Queue ---------- */
+  .queue{ margin-top:44px; }
+  .queue-head{
+    display:flex; justify-content:space-between; align-items:baseline;
+    border-bottom:1px solid var(--rule);
+    padding-bottom:10px; margin-bottom:4px;
+  }
+  .queue-head h2{
+    font-family:'Fraunces',serif; font-size:18px; font-weight:600; margin:0;
+  }
+  .queue-actions button{
+    font-family:'IBM Plex Mono',monospace; font-size:11px;
+    background:none; border:1px solid var(--rule); border-radius:100px;
+    padding:6px 12px; color:var(--ink-soft); cursor:pointer;
+  }
+  .queue-actions button:hover{ border-color:var(--ink-soft); color:var(--ink); }
+
+  .row{
+    display:grid;
+    grid-template-columns: 1fr auto auto auto;
+    align-items:center;
+    gap:14px;
+    padding:16px 0;
+    border-bottom:1px solid var(--rule-soft);
+  }
+  .file-meta{ min-width:0; }
+  .file-name{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:13.5px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .file-sub{ font-size:12px; color:var(--ink-soft); margin-top:2px; }
+
+  .status{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11px; letter-spacing:.03em;
+    padding:4px 9px; border-radius:100px;
+    white-space:nowrap;
+  }
+  .status.pending{ background:var(--paper-card); color:var(--ink-soft); }
+  .status.working{ background:#E6ECF2; color:var(--stamp-blue); }
+  .status.done{ background:var(--ok-bg); color:var(--ok-ink); }
+  .status.error{ background:var(--err-bg); color:var(--err-ink); }
+
+  .seal-slot{ width:46px; height:46px; display:flex; align-items:center; justify-content:center; }
+  .seal{
+    width:44px; height:44px;
+    opacity:0; transform:scale(2.2) rotate(-18deg);
+  }
+  .seal.show{
+    animation: stamp-down .42s cubic-bezier(.2,1.4,.4,1) forwards;
+  }
+  @media (prefers-reduced-motion: reduce){
+    .seal.show{ animation:none; opacity:1; transform:rotate(-10deg) scale(1); }
+  }
+  @keyframes stamp-down{
+    0%{ opacity:0; transform:scale(2.2) rotate(-18deg); }
+    60%{ opacity:1; transform:scale(.85) rotate(-10deg); }
+    100%{ opacity:1; transform:scale(1) rotate(-10deg); }
+  }
+
+  .dl-btn{
+    font-family:'IBM Plex Mono',monospace; font-size:12px;
+    background:var(--ink); color:var(--paper);
+    border:none; border-radius:4px; padding:8px 14px;
+    cursor:pointer; white-space:nowrap;
+  }
+  .dl-btn:disabled{ background:var(--rule); color:var(--ink-soft); cursor:not-allowed; }
+  .dl-btn:not(:disabled):hover{ background:var(--stamp-blue); }
+
+  .remove-btn{
+    background:none; border:none; color:var(--ink-soft);
+    font-size:13px; cursor:pointer; padding:4px;
+  }
+  .remove-btn:hover{ color:var(--err-ink); }
+
+  .empty-msg{
+    color:var(--ink-soft); font-size:13px; padding:20px 0; text-align:center;
+  }
+
+  footer{
+    margin-top:60px;
+    padding-top:18px;
+    border-top:1px solid var(--rule);
+    font-size:12px;
+    color:var(--ink-soft);
+    display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap;
+  }
+
+  /* ---------- Mobile ---------- */
+  @media (max-width:560px){
+    .wrap{ padding:32px 16px 60px; }
+    .row{
+      grid-template-columns: 1fr auto;
+      grid-template-areas:
+        "meta meta"
+        "status seal"
+        "btn btn";
+      row-gap:10px;
+    }
+    .file-meta{ grid-area:meta; }
+    .status{ grid-area:status; justify-self:start; }
+    .seal-slot{ grid-area:seal; justify-self:end; }
+    .dl-btn{ grid-area:btn; width:100%; }
+    .remove-btn{ display:none; }
+  }
+
+  /* hidden render surface for docx/xlsx -> canvas */
+  #renderSurface{
+    position:fixed; left:-99999px; top:0;
+    width:760px; background:#fff; color:#111;
+    font-family:Georgia,serif; padding:40px;
+  }
+  #renderSurface table{ border-collapse:collapse; width:100%; font-family:Arial,sans-serif; font-size:11px; }
+  #renderSurface td, #renderSurface th{ border:1px solid #999; padding:5px 7px; text-align:left; }
+  #renderSurface th{ background:#eee; }
+</style>
+</head>
+<body>
+
+<div id="bgIcons" aria-hidden="true"></div>
+
+<div class="wrap">
+
+  <div class="eyebrow">No sign-in &middot; 100% in your browser</div>
+  <h1>Turn anything<br><em>into a PDF.</em></h1>
+  <p class="sub">Drop in images, spreadsheets, Word docs, CSVs, or plain text — get back a clean PDF, page by page, with nothing reformatted or rearranged. No uploads, no accounts, no limits.</p>
+
+  <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose or drop files to convert">
+    <div class="dz-icon">&#128193;</div>
+    <div class="dz-title">Drop files here, or <span>browse your device</span></div>
+    <div class="dz-hint">Works on phone, tablet, and desktop</div>
+    <input type="file" id="fileInput" multiple>
+  </div>
+
+  <div class="chips">
+    <span class="chip">JPG / PNG / WEBP</span>
+    <span class="chip">XLSX / XLS</span>
+    <span class="chip">CSV</span>
+    <span class="chip">DOCX</span>
+    <span class="chip">TXT</span>
+    <span class="chip">PDF (pass-through)</span>
+  </div>
+
+  <p class="privacy-note"><b>Nothing leaves your device.</b> Every conversion runs locally in this tab.</p>
+
+  <div class="queue">
+    <div class="queue-head">
+      <h2>Queue</h2>
+      <div class="queue-actions">
+        <button id="clearBtn">Clear all</button>
+      </div>
+    </div>
+    <div id="rows"></div>
+    <div class="empty-msg" id="emptyMsg">No files yet — add something above to get started.</div>
+  </div>
+
+  <footer>
+    <span>Built with jsPDF, SheetJS &amp; mammoth.js — runs entirely client-side.</span>
+    <span>v1.0</span>
+  </footer>
+</div>
+
+<div id="renderSurface"></div>
+
+<script>
+(function(){
+  const { jsPDF } = window.jspdf || {};
+  const dropzone   = document.getElementById('dropzone');
+  const fileInput  = document.getElementById('fileInput');
+  const rowsEl     = document.getElementById('rows');
+  const emptyMsg   = document.getElementById('emptyMsg');
+  const clearBtn   = document.getElementById('clearBtn');
+  const renderSurface = document.getElementById('renderSurface');
+
+  let items = []; // {id, file, ext, status, statusLabel, blob, error}
+  let seq = 0;
+
+  // ---------- UI helpers ----------
+  function fmtSize(bytes){
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024*1024) return (bytes/1024).toFixed(1) + ' KB';
+    return (bytes/1024/1024).toFixed(1) + ' MB';
+  }
+
+  function extOf(name){
+    const m = /\.([a-z0-9]+)$/i.exec(name);
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  const SEAL_SVG = `
+    <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="50" cy="50" r="44" fill="none" stroke="#B23A2E" stroke-width="4"/>
+      <circle cx="50" cy="50" r="36" fill="none" stroke="#B23A2E" stroke-width="1.5"/>
+      <text x="50" y="46" text-anchor="middle" font-family="IBM Plex Mono, monospace"
+            font-size="13" font-weight="700" fill="#B23A2E" letter-spacing="1">PDF</text>
+      <text x="50" y="62" text-anchor="middle" font-family="IBM Plex Mono, monospace"
+            font-size="8" fill="#B23A2E" letter-spacing="1">READY</text>
+    </svg>`;
+
+  function render(){
+    emptyMsg.style.display = items.length ? 'none' : 'block';
+    rowsEl.innerHTML = items.map(it => {
+      const statusClass = it.status; // pending | working | done | error
+      const statusLabel = it.statusLabel;
+      const sealHtml = it.status === 'done'
+        ? `<div class="seal-slot"><div class="seal show">${SEAL_SVG}</div></div>`
+        : `<div class="seal-slot"></div>`;
+      return `
+        <div class="row" data-id="${it.id}">
+          <div class="file-meta">
+            <div class="file-name" title="${it.file.name}">${it.file.name}</div>
+            <div class="file-sub">${fmtSize(it.file.size)} &middot; .${it.ext || '?'}</div>
+          </div>
+          <div class="status ${statusClass}">${statusLabel}</div>
+          ${sealHtml}
+          <button class="dl-btn" data-action="download" ${it.status==='done' ? '' : 'disabled'}>
+            ${it.status==='done' ? 'Download PDF' : (it.status==='error' ? 'Failed' : '...')}
+          </button>
+        </div>`;
+    }).join('');
+  }
+
+  function setStatus(id, status, label){
+    const it = items.find(i => i.id === id);
+    if (!it) return;
+    it.status = status;
+    it.statusLabel = label;
+    render();
+  }
+
+  // ---------- File intake ----------
+  function addFiles(fileList){
+    const files = Array.from(fileList);
+    files.forEach(file => {
+      const id = ++seq;
+      const ext = extOf(file.name);
+      const it = { id, file, ext, status:'pending', statusLabel:'Waiting…', blob:null };
+      items.push(it);
+      render();
+      processFile(it);
+    });
+  }
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  dropzone.addEventListener('keydown', e => { if (e.key==='Enter' || e.key===' ') fileInput.click(); });
+  fileInput.addEventListener('change', e => { addFiles(e.target.files); fileInput.value=''; });
+
+  ['dragenter','dragover'].forEach(evt =>
+    dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.add('drag'); }));
+  ['dragleave','drop'].forEach(evt =>
+    dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.remove('drag'); }));
+  dropzone.addEventListener('drop', e => {
+    if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+  });
+
+  clearBtn.addEventListener('click', () => { items = []; render(); });
+
+  rowsEl.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-action="download"]');
+    if (!btn) return;
+    const row = e.target.closest('.row');
+    const id = Number(row.dataset.id);
+    const it = items.find(i => i.id === id);
+    if (it && it.blob){
+      const url = URL.createObjectURL(it.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = it.outName || (it.file.name.replace(/\.[^.]+$/, '') + '.pdf');
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+  });
+
+  // ---------- Conversion router ----------
+  async function processFile(it){
+    setStatus(it.id, 'working', 'Converting…');
+    try{
+      const ext = it.ext;
+      if (['jpg','jpeg','png','webp','gif','bmp'].includes(ext)){
+        await convertImage(it);
+      } else if (ext === 'pdf'){
+        await passthroughPdf(it);
+      } else if (['txt','md','log','json'].includes(ext)){
+        await convertText(it);
+      } else if (ext === 'csv'){
+        await convertCsv(it);
+      } else if (['xlsx','xls'].includes(ext)){
+        await convertSpreadsheet(it);
+      } else if (ext === 'docx'){
+        await convertDocx(it);
+      } else {
+        throw new Error('Unsupported file type: .' + (ext || '??'));
+      }
+      it.outName = it.file.name.replace(/\.[^.]+$/, '') + '.pdf';
+      setStatus(it.id, 'done', 'Ready');
+    } catch(err){
+      console.error(err);
+      it.error = err.message || String(err);
+      setStatus(it.id, 'error', it.error.slice(0,40));
+    }
+  }
+
+  function savePdfBlob(it, doc){
+    const arrayBuffer = doc.output('arraybuffer');
+    it.blob = new Blob([arrayBuffer], { type:'application/pdf' });
+  }
+
+  // ---------- 1. Images ----------
+  function convertImage(it){
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(it.file);
+      const img = new Image();
+      img.onload = () => {
+        try{
+          const w = img.naturalWidth, h = img.naturalHeight;
+          const orientation = w >= h ? 'l' : 'p';
+          const doc = new jsPDF({ orientation, unit:'px', format:[w, h] });
+          let fmt = 'JPEG';
+          if (it.ext === 'png') fmt = 'PNG';
+          else if (it.ext === 'webp' || it.ext === 'gif' || it.ext === 'bmp') fmt = 'PNG';
+          // draw via canvas to normalize format for jsPDF
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL(fmt === 'PNG' ? 'image/png' : 'image/jpeg', 0.95);
+          doc.addImage(dataUrl, fmt, 0, 0, w, h);
+          savePdfBlob(it, doc);
+          URL.revokeObjectURL(url);
+          resolve();
+        } catch(e){ reject(e); }
+      };
+      img.onerror = () => reject(new Error('Could not read image'));
+      img.src = url;
+    });
+  }
+
+  // ---------- 2. PDF pass-through ----------
+  async function passthroughPdf(it){
+    it.blob = it.file.slice(0, it.file.size, 'application/pdf');
+  }
+
+  // ---------- 3. Plain text ----------
+  function readAsText(file){
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(new Error('Could not read text file'));
+      r.readAsText(file);
+    });
+  }
+
+  async function convertText(it){
+    const text = await readAsText(it.file);
+    const doc = new jsPDF({ unit:'pt', format:'a4' });
+    const margin = 48;
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const usableW = pageW - margin*2;
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(10);
+    const lineHeight = 13;
+    const lines = doc.splitTextToSize(text || '(empty file)', usableW);
+    let y = margin;
+    lines.forEach(line => {
+      if (y > pageH - margin){ doc.addPage(); y = margin; }
+      doc.text(line, margin, y);
+      y += lineHeight;
+    });
+    savePdfBlob(it, doc);
+  }
+
+  // ---------- Shared table renderer (CSV + XLSX) ----------
+  function drawTable(doc, rows, sheetTitle){
+    const margin = 36;
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const usableW = pageW - margin*2;
+    let y = margin;
+
+    if (sheetTitle){
+      doc.setFont('helvetica','bold');
+      doc.setFontSize(13);
+      doc.text(sheetTitle, margin, y);
+      y += 18;
+    }
+
+    if (!rows.length){
+      doc.setFont('helvetica','normal'); doc.setFontSize(10);
+      doc.text('(empty sheet)', margin, y);
+      return;
+    }
+
+    const numCols = Math.max(...rows.map(r => r.length));
+    const colW = usableW / numCols;
+    const fontSize = numCols > 9 ? 7 : 8.5;
+    doc.setFontSize(fontSize);
+
+    function rowHeight(cells){
+      let maxLines = 1;
+      cells.forEach(c => {
+        const txt = c === undefined || c === null ? '' : String(c);
+        const lines = doc.splitTextToSize(txt, colW - 6);
+        maxLines = Math.max(maxLines, lines.length);
+      });
+      return Math.max(16, maxLines * (fontSize + 2.5) + 5);
+    }
+
+    rows.forEach((row, rIdx) => {
+      const cells = Array.from({length:numCols}, (_,i) => row[i]);
+      const rh = rowHeight(cells);
+
+      if (y + rh > pageH - margin){
+        doc.addPage();
+        y = margin;
+      }
+
+      const isHeader = rIdx === 0;
+      if (isHeader){
+        doc.setFillColor(235,231,222);
+        doc.rect(margin, y, usableW, rh, 'F');
+        doc.setFont('helvetica','bold');
+      } else {
+        doc.setFont('helvetica','normal');
+      }
+
+      cells.forEach((c, cIdx) => {
+        const x = margin + cIdx*colW;
+        doc.setDrawColor(190,186,176);
+        doc.rect(x, y, colW, rh);
+        const txt = c === undefined || c === null ? '' : String(c);
+        const wrapped = doc.splitTextToSize(txt, colW - 6);
+        doc.text(wrapped, x + 3, y + fontSize + 2);
+      });
+
+      y += rh;
+    });
+  }
+
+  // ---------- 4. CSV ----------
+  function parseCsv(text){
+    // minimal CSV parser supporting quoted fields with commas
+    const rows = [];
+    let row = [], field = '', inQuotes = false;
+    for (let i=0; i<text.length; i++){
+      const c = text[i];
+      if (inQuotes){
+        if (c === '"'){
+          if (text[i+1] === '"'){ field += '"'; i++; }
+          else inQuotes = false;
+        } else field += c;
+      } else {
+        if (c === '"') inQuotes = true;
+        else if (c === ','){ row.push(field); field=''; }
+        else if (c === '\n'){ row.push(field); rows.push(row); row=[]; field=''; }
+        else if (c === '\r'){ /* skip */ }
+        else field += c;
+      }
+    }
+    if (field.length || row.length){ row.push(field); rows.push(row); }
+    return rows.filter(r => r.length && !(r.length===1 && r[0]===''));
+  }
+
+  async function convertCsv(it){
+    const text = await readAsText(it.file);
+    const rows = parseCsv(text);
+    const doc = new jsPDF({ unit:'pt', format:'a4', orientation: rows[0] && rows[0].length > 6 ? 'l' : 'p' });
+    drawTable(doc, rows, null);
+    savePdfBlob(it, doc);
+  }
+
+  // ---------- 5. Excel (xlsx/xls) ----------
+  function readAsArrayBuffer(file){
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(new Error('Could not read spreadsheet'));
+      r.readAsArrayBuffer(file);
+    });
+  }
+
+  async function convertSpreadsheet(it){
+    if (typeof XLSX === 'undefined') throw new Error('Spreadsheet engine failed to load');
+    const buf = await readAsArrayBuffer(it.file);
+    const wb = XLSX.read(buf, { type:'array' });
+    let doc = null;
+    wb.SheetNames.forEach((name, idx) => {
+      const sheet = wb.Sheets[name];
+      const rows = XLSX.utils.sheet_to_json(sheet, { header:1, raw:false, defval:'' });
+      const orientation = rows[0] && rows[0].length > 6 ? 'l' : 'p';
+      if (!doc) doc = new jsPDF({ unit:'pt', format:'a4', orientation });
+      else doc.addPage('a4', orientation);
+      drawTable(doc, rows, wb.SheetNames.length > 1 ? name : null);
+    });
+    if (!doc) doc = new jsPDF({ unit:'pt', format:'a4' });
+    savePdfBlob(it, doc);
+  }
+
+  // ---------- 6. Word (docx) via mammoth + html2canvas ----------
+  async function convertDocx(it){
+    if (typeof mammoth === 'undefined') throw new Error('Word engine failed to load');
+    if (typeof html2canvas === 'undefined') throw new Error('Render engine failed to load');
+
+    const buf = await readAsArrayBuffer(it.file);
+    const result = await mammoth.convertToHtml({ arrayBuffer: buf });
+
+    renderSurface.innerHTML = result.value || '<p><em>(empty document)</em></p>';
+    // give the browser a tick to lay out fonts/images
+    await new Promise(r => setTimeout(r, 60));
+
+    const canvas = await html2canvas(renderSurface, { scale: 2, useCORS:true, backgroundColor:'#ffffff' });
+    renderSurface.innerHTML = '';
+
+    const pageW = 595.28, pageH = 841.89; // A4 in pt
+    const imgWpx = canvas.width, imgHpx = canvas.height;
+    const ptPerPx = pageW / imgWpx;
+    const pageHpx = pageH / ptPerPx;
+
+    const doc = new jsPDF({ unit:'pt', format:'a4' });
+    let renderedPx = 0;
+    let first = true;
+
+    while (renderedPx < imgHpx){
+      const sliceHpx = Math.min(pageHpx, imgHpx - renderedPx);
+      const sliceCanvas = document.createElement('canvas');
+      sliceCanvas.width = imgWpx;
+      sliceCanvas.height = sliceHpx;
+      const ctx = sliceCanvas.getContext('2d');
+      ctx.drawImage(canvas, 0, renderedPx, imgWpx, sliceHpx, 0, 0, imgWpx, sliceHpx);
+      const sliceData = sliceCanvas.toDataURL('image/jpeg', 0.92);
+
+      if (!first) doc.addPage();
+      doc.addImage(sliceData, 'JPEG', 0, 0, pageW, sliceHpx * ptPerPx);
+      first = false;
+      renderedPx += sliceHpx;
+    }
+
+    savePdfBlob(it, doc);
+  }
+
+  // ---------- Ambient background icons ----------
+  function initBgIcons(){
+    const host = document.getElementById('bgIcons');
+    if (!host) return;
+    const glyphs = [
+      // image
+      '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4" width="18" height="16" rx="1.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg>',
+      // spreadsheet
+      '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="18" height="18" rx="1.5"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>',
+      // document
+      '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 2.5h8l4 4v15H6z"/><path d="M14 2.5V7h4M9 12h6M9 16h6"/></svg>',
+      // pdf badge
+      '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 2.5h8l4 4v15H6z"/><path d="M14 2.5V7h4"/><text x="8.3" y="17" font-family="IBM Plex Mono, monospace" font-size="6.2" stroke="none" fill="currentColor">PDF</text></svg>'
+    ];
+    const COUNT = 14;
+    for (let i = 0; i < COUNT; i++){
+      const el = document.createElement('div');
+      el.innerHTML = glyphs[i % glyphs.length];
+      const svg = el.firstElementChild;
+      const left = Math.random() * 96; // vw
+      const duration = 26 + Math.random() * 22; // seconds
+      const delay = -Math.random() * (duration); // negative so they're mid-flight on load
+      svg.style.left = left + 'vw';
+      svg.style.top = '100vh';
+      svg.style.animationDuration = duration.toFixed(1) + 's';
+      svg.style.animationDelay = delay.toFixed(1) + 's';
+      host.appendChild(svg);
+    }
+  }
+  initBgIcons();
+
+  render();
+})();
+</script>
+</body>
+</html>
